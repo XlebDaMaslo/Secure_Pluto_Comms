@@ -4,8 +4,22 @@ project(pluto_chat CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# ── Зависимости ───────────────────────────────────────────────────────────────
+
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(FFTW3 REQUIRED fftw3)
+
+find_package(OpenSSL REQUIRED)
+if(NOT OpenSSL_FOUND)
+    message(FATAL_ERROR
+        "OpenSSL не найден.\n"
+        "Установите: sudo apt install libssl-dev")
+endif()
+message(STATUS "OpenSSL ${OPENSSL_VERSION} found: ${OPENSSL_INCLUDE_DIR}")
+
+pkg_check_modules(LIBIIO libiio)
+
+# ── DSP статическая библиотека ────────────────────────────────────────────────
 
 add_library(pluto_dsp STATIC
     src/dsp_utils.cpp
@@ -40,7 +54,44 @@ target_link_directories(pluto_dsp PUBLIC
     ${FFTW3_LIBRARY_DIRS}
 )
 
-pkg_check_modules(LIBIIO libiio)
+add_library(pluto_security STATIC
+    src/security.cpp
+    src/secure_message.cpp
+    src/operation_tx_secure.cpp
+)
+
+target_include_directories(pluto_security PUBLIC
+    ${CMAKE_SOURCE_DIR}/include
+    ${OPENSSL_INCLUDE_DIR}
+)
+
+target_link_libraries(pluto_security PUBLIC
+    OpenSSL::SSL
+    OpenSSL::Crypto
+)
+
+# ── Библиотека транспорта (UDP + QoS) ────────────────────────────────────────
+#
+#   src/udp_transport.cpp       — UDP-сокет с DSCP/TOS маркировкой (без root)
+#   src/qos_classifier.cpp      — классификатор трафика + планировщик очередей
+#   src/secure_udp_channel.cpp  — фасад EEA2+EIA2+UDP+QoS
+
+add_library(pluto_transport STATIC
+    src/udp_transport.cpp
+    src/qos_classifier.cpp
+    src/secure_udp_channel.cpp
+)
+
+target_include_directories(pluto_transport PUBLIC
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(pluto_transport PUBLIC
+    pluto_security
+    pthread
+)
+
+# ── Основной исполняемый файл ─────────────────────────────────────────────────
 
 if(LIBIIO_FOUND)
     add_executable(pluto_chat
@@ -56,6 +107,7 @@ if(LIBIIO_FOUND)
 
     target_link_libraries(pluto_chat PRIVATE
         pluto_dsp
+        pluto_transport        # ← транзитивно тянет pluto_security + OpenSSL
         ${LIBIIO_LIBRARIES}
         pthread
     )
@@ -64,15 +116,53 @@ if(LIBIIO_FOUND)
         ${LIBIIO_LIBRARY_DIRS}
     )
 else()
-    message(WARNING "libiio not found — skipping pluto_chat target. "
-                    "Only test will be built.")
+    message(WARNING "libiio not found — skipping pluto_chat target.")
 endif()
 
-add_executable(test
+# ── Тесты ─────────────────────────────────────────────────────────────────────
+
+enable_testing()
+
+# Основной тест DSP
+add_executable(pluto_test
     tests/test.cpp
 )
 
-target_link_libraries(test PRIVATE
+target_link_libraries(pluto_test PRIVATE
     pluto_dsp
     pthread
 )
+
+add_test(NAME PlutoTest COMMAND pluto_test)
+
+# Тест алгоритмов EEA2 / EIA2
+add_executable(security_test
+    tests/security_test.cpp
+)
+
+target_include_directories(security_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(security_test PRIVATE
+    pluto_security
+    pthread
+)
+
+add_test(NAME SecurityTest COMMAND security_test)
+
+# Тест UDP-транспорта и QoS
+add_executable(udp_qos_test
+    tests/udp_qos_test.cpp
+)
+
+target_include_directories(udp_qos_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(udp_qos_test PRIVATE
+    pluto_transport
+    pthread
+)
+
+add_test(NAME UdpQosTest COMMAND udp_qos_test)
