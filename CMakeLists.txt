@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.14)
 project(pluto_chat CXX)
 
+find_package(Qt6 REQUIRED COMPONENTS Core Widgets)
+set(CMAKE_AUTOMOC ON)
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -110,6 +113,8 @@ if(LIBIIO_FOUND)
         pluto_transport        # ← транзитивно тянет pluto_security + OpenSSL
         ${LIBIIO_LIBRARIES}
         pthread
+        Qt6::Core
+        Qt6::Widgets
     )
 
     target_link_directories(pluto_chat PRIVATE
