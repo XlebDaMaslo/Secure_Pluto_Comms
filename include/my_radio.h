@@ -4,7 +4,11 @@
 #include <string>
 #include <vector>
 #include <complex>
-#include <cstdint>
+#include <queue>
+#include <mutex>
+#include <thread>
+#include <atomic>
+#include <condition_variable>
 
 struct iio_context;
 struct iio_device;
@@ -14,23 +18,11 @@ struct iio_buffer;
 class MyRadio {
 public:
     MyRadio(const std::string& uri, const std::string& user_name,
-            int tx_length = (1 << 18), bool ongoing_transmission = false);
+            int tx_length = 65536, bool ongoing_transmission = false);
     ~MyRadio();
 
-    // Non-copyable
-    MyRadio(const MyRadio&) = delete;
-    MyRadio& operator=(const MyRadio&) = delete;
-
-    // Properties
+    // Геттеры конфигурации
     std::string user_name() const { return user_name_; }
-    void set_user_name(const std::string& name) { user_name_ = name; }
-
-    int tx_length() const { return tx_length_; }
-    void set_tx_length(int len) { tx_length_ = len; }
-
-    bool ongoing_transmission() const { return ongoing_transmission_; }
-
-    // SDR parameter getters
     long long rx_lo() const;
     long long tx_lo() const;
     long long sample_rate() const;
@@ -39,10 +31,9 @@ public:
     double tx_hardwaregain_chan0() const;
     double rx_hardwaregain_chan0() const;
     std::string gain_control_mode_chan0() const;
-    int rx_buffer_size() const { return rx_buffer_size_; }
     int loopback() const;
 
-    // SDR parameter setters
+    // Сеттеры конфигурации
     void set_rx_lo(long long freq);
     void set_tx_lo(long long freq);
     void set_sample_rate(long long rate);
@@ -52,17 +43,26 @@ public:
     void set_rx_hardwaregain_chan0(double gain);
     void set_gain_control_mode_chan0(const std::string& mode);
     void set_rx_buffer_size(int size);
+    void set_tx_length(int size) { tx_length_ = size; }
     void set_loopback(int mode);
 
-    // TX/RX operations
+    // Работа с выборками (I/Q образцы)
     void transmit_samples(const std::vector<std::complex<double>>& samples);
-    void kill_transmission();
     std::vector<std::complex<double>> receive_samples();
+    void kill_transmission();
+    void destroy_tx_buffer();
 
-    // Display
     std::string repr() const;
 
+    bool is_dummy() const { return is_dummy_; }
+
 private:
+    void setup_channels();
+    void wr_ch_lli(iio_channel* ch, const char* attr, long long val);
+    void wr_ch_str(iio_channel* ch, const char* attr, const char* val);
+    long long rd_ch_lli(iio_channel* ch, const char* attr) const;
+    std::string rd_ch_str(iio_channel* ch, const char* attr) const;
+
     std::string uri_;
     std::string user_name_;
     int tx_length_;
@@ -70,7 +70,7 @@ private:
     int rx_buffer_size_;
     bool tx_cyclic_buffer_;
 
-    // libiio handles
+    // Указатели IIO (могут оставаться null в режиме симуляции)
     iio_context* ctx_;
     iio_device* phy_dev_;
     iio_device* tx_dev_;
@@ -82,14 +82,34 @@ private:
     iio_buffer* tx_buf_;
     iio_buffer* rx_buf_;
 
-    // Helper to write channel attributes
-    void wr_ch_lli(iio_channel* ch, const char* attr, long long val);
-    void wr_ch_str(iio_channel* ch, const char* attr, const char* val);
-    long long rd_ch_lli(iio_channel* ch, const char* attr) const;
-    std::string rd_ch_str(iio_channel* ch, const char* attr) const;
+    // Параметры для виртуального режима
+    bool is_dummy_;
+    std::queue<std::vector<std::complex<double>>> dummy_queue_;
+    mutable std::mutex dummy_mutex_;
 
-    void setup_channels();
-    void destroy_tx_buffer();
+    // Локальное хранилище параметров при работе без SDR
+    long long d_rx_lo_;
+    long long d_tx_lo_;
+    long long d_sample_rate_;
+    long long d_rx_bw_;
+    long long d_tx_bw_;
+    double d_tx_gain_;
+    double d_rx_gain_;
+    std::string d_gain_mode_;
+    int d_loopback_;
+
+    // Фоновый стриминг приемника (Rx) в кольцевой буфер
+    void rx_hardware_loop();
+    std::thread rx_hw_thread_;
+    std::atomic<bool> rx_hw_thread_stop_{false};
+    std::mutex rx_ring_mutex_;
+    std::condition_variable rx_ring_cv_;
+
+    std::vector<std::complex<double>> rx_ring_buffer_;
+    size_t rx_ring_head_ = 0;
+    size_t rx_ring_tail_ = 0;
+    size_t rx_ring_size_ = 0;
+    size_t rx_ring_capacity_ = 0;
 };
 
-#endif
+#endif // MY_RADIO_H

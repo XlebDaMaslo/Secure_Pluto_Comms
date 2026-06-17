@@ -3,12 +3,17 @@
 
 #include "dsp_utils.h"
 
-// Sinc-based interpolation using SRRC pulse
-// sampledData: input samples
-// t: time at which to interpolate
-// oneSidedLength: half number of symbols for SRRC
-// osFactor: oversampling factor
-// beta: roll-off factor
+/**
+ * Выполнение интерполяции дискретного сигнала в произвольной временной точке t.
+ * Использует метод свертки с импульсом SRRC (Square-Root Raised Cosine).
+ * 
+ * @param sampledData Входной массив дискретных отсчетов сигнала.
+ * @param t Целевая временная точка (дробная).
+ * @param oneSidedLength Половина ширины окна фильтра (в символах).
+ * @param osFactor Коэффициент передискретизации (число отсчетов на символ).
+ * @param beta Коэффициент сглаживания (roll-off factor).
+ * @return Интерполированное значение сигнала в точке t.
+ */
 double interpolation_with_sinc(const DVec& sampledData, double t,
                                 int oneSidedLength, int osFactor,
                                 double beta = 0.0);

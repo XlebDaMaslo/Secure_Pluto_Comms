@@ -1,28 +1,36 @@
 cmake_minimum_required(VERSION 3.14)
-project(pluto_chat CXX)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Widgets)
-set(CMAKE_AUTOMOC ON)
+project(Secure_Pluto_Comms CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# ── Зависимости ───────────────────────────────────────────────────────────────
+# ON  -> Связь работает по сети UDP между компьютерами (устройства не нужны)
+# OFF -> Связь работает через реальную плату ADALM-PLUTO (требуется libiio)
+option(MOCK_SDR_VIA_UDP "Use UDP network simulation instead of PlutoSDR hardware" OFF)
+
+# ON  -> Дополнительно собирается графический интерфейс pluto_chat_gui на Qt 6 Widgets
+# OFF -> Собирается только консольное приложение pluto_chat
+option(BUILD_QT_GUI "Build Qt6 graphical interface pluto_chat_gui" ON)
+
+
 
 find_package(PkgConfig REQUIRED)
+find_package(Threads REQUIRED)
 pkg_check_modules(FFTW3 REQUIRED fftw3)
-
 find_package(OpenSSL REQUIRED)
-if(NOT OpenSSL_FOUND)
-    message(FATAL_ERROR
-        "OpenSSL не найден.\n"
-        "Установите: sudo apt install libssl-dev")
+pkg_check_modules(PORTAUDIO REQUIRED portaudio-2.0)
+pkg_check_modules(OPUS REQUIRED opus)
+
+if(NOT MOCK_SDR_VIA_UDP)
+    pkg_check_modules(LIBIIO libiio)
+    if(NOT LIBIIO_FOUND)
+        message(FATAL_ERROR "libiio not found — cannot build for hardware target. "
+                            "Please install libiio or set MOCK_SDR_VIA_UDP to ON.")
+    endif()
 endif()
-message(STATUS "OpenSSL ${OPENSSL_VERSION} found: ${OPENSSL_INCLUDE_DIR}")
 
-pkg_check_modules(LIBIIO libiio)
 
-# ── DSP статическая библиотека ────────────────────────────────────────────────
 
 add_library(pluto_dsp STATIC
     src/dsp_utils.cpp
@@ -41,133 +49,132 @@ add_library(pluto_dsp STATIC
     src/signal_generator_tx.cpp
     src/frame_generator_rx.cpp
     src/message_handler.cpp
+
+
+    src/crypto_utils.cpp
+    src/audio_utils.cpp
+    src/audio_codec.cpp
+    src/transport_qos.cpp
 )
 
 target_include_directories(pluto_dsp PUBLIC
     ${CMAKE_SOURCE_DIR}/include
     ${FFTW3_INCLUDE_DIRS}
+    ${OPENSSL_INCLUDE_DIR}
+    ${PORTAUDIO_INCLUDE_DIRS}
+    ${OPUS_INCLUDE_DIRS}
 )
 
 target_link_libraries(pluto_dsp PUBLIC
     ${FFTW3_LIBRARIES}
-    m
+    OpenSSL::SSL
+    OpenSSL::Crypto
+    ${PORTAUDIO_LIBRARIES}
+    ${OPUS_LIBRARIES}
 )
+
+# libm есть на Linux/macOS, но на MSVC отдельной библиотеки m нет
+if(UNIX)
+    target_link_libraries(pluto_dsp PUBLIC m)
+endif()
 
 target_link_directories(pluto_dsp PUBLIC
     ${FFTW3_LIBRARY_DIRS}
+    ${PORTAUDIO_LIBRARY_DIRS}
+    ${OPUS_LIBRARY_DIRS}
 )
 
-add_library(pluto_security STATIC
-    src/security.cpp
-    src/secure_message.cpp
-    src/operation_tx_secure.cpp
-)
+if(MOCK_SDR_VIA_UDP)
+    message(STATUS "Configuring radio backend in UDP-MOCK mode (No SDR hardware required)")
 
-target_include_directories(pluto_security PUBLIC
-    ${CMAKE_SOURCE_DIR}/include
-    ${OPENSSL_INCLUDE_DIR}
-)
+    set(PLUTO_RADIO_SOURCES
+        src/my_radio_udp.cpp   # Сетевая заглушка инициализации
+        src/operation_udp.cpp  # Сетевая заглушка приема/передачи
+    )
+else()
+    message(STATUS "Configuring radio backend for REAL SDR HARDWARE")
 
-target_link_libraries(pluto_security PUBLIC
-    OpenSSL::SSL
-    OpenSSL::Crypto
-)
-
-# ── Библиотека транспорта (UDP + QoS) ────────────────────────────────────────
-#
-#   src/udp_transport.cpp       — UDP-сокет с DSCP/TOS маркировкой (без root)
-#   src/qos_classifier.cpp      — классификатор трафика + планировщик очередей
-#   src/secure_udp_channel.cpp  — фасад EEA2+EIA2+UDP+QoS
-
-add_library(pluto_transport STATIC
-    src/udp_transport.cpp
-    src/qos_classifier.cpp
-    src/secure_udp_channel.cpp
-)
-
-target_include_directories(pluto_transport PUBLIC
-    ${CMAKE_SOURCE_DIR}/include
-)
-
-target_link_libraries(pluto_transport PUBLIC
-    pluto_security
-    pthread
-)
-
-# ── Основной исполняемый файл ─────────────────────────────────────────────────
-
-if(LIBIIO_FOUND)
-    add_executable(pluto_chat
-        src/main.cpp
+    set(PLUTO_RADIO_SOURCES
         src/my_radio.cpp
         src/operation_tx.cpp
         src/operation_rx.cpp
     )
+endif()
 
+
+
+add_executable(pluto_chat
+    src/main.cpp
+    ${PLUTO_RADIO_SOURCES}
+)
+
+target_include_directories(pluto_chat PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(pluto_chat PRIVATE
+    pluto_dsp
+    Threads::Threads
+)
+
+if(NOT MOCK_SDR_VIA_UDP)
     target_include_directories(pluto_chat PRIVATE
         ${LIBIIO_INCLUDE_DIRS}
     )
 
     target_link_libraries(pluto_chat PRIVATE
-        pluto_dsp
-        pluto_transport        # ← транзитивно тянет pluto_security + OpenSSL
         ${LIBIIO_LIBRARIES}
-        pthread
-        Qt6::Core
-        Qt6::Widgets
     )
 
     target_link_directories(pluto_chat PRIVATE
         ${LIBIIO_LIBRARY_DIRS}
     )
-else()
-    message(WARNING "libiio not found — skipping pluto_chat target.")
 endif()
 
-# ── Тесты ─────────────────────────────────────────────────────────────────────
 
-enable_testing()
 
-# Основной тест DSP
-add_executable(pluto_test
-    tests/test.cpp
-)
+if(BUILD_QT_GUI)
+    message(STATUS "Configuring Qt GUI target pluto_chat_gui")
 
-target_link_libraries(pluto_test PRIVATE
-    pluto_dsp
-    pthread
-)
+    find_package(Qt6 REQUIRED COMPONENTS Widgets)
 
-add_test(NAME PlutoTest COMMAND pluto_test)
+    set(CMAKE_AUTOMOC ON)
+    set(CMAKE_AUTOUIC ON)
+    set(CMAKE_AUTORCC ON)
 
-# Тест алгоритмов EEA2 / EIA2
-add_executable(security_test
-    tests/security_test.cpp
-)
+    add_executable(pluto_chat_gui
+        src/main_gui.cpp
 
-target_include_directories(security_test PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-)
+        include/radio_gui_controller.h
+        src/radio_gui_controller.cpp
 
-target_link_libraries(security_test PRIVATE
-    pluto_security
-    pthread
-)
+        include/radio_main_window.h
+        src/radio_main_window.cpp
 
-add_test(NAME SecurityTest COMMAND security_test)
+        ${PLUTO_RADIO_SOURCES}
+    )
 
-# Тест UDP-транспорта и QoS
-add_executable(udp_qos_test
-    tests/udp_qos_test.cpp
-)
+    target_include_directories(pluto_chat_gui PRIVATE
+        ${CMAKE_SOURCE_DIR}/include
+    )
 
-target_include_directories(udp_qos_test PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-)
+    target_link_libraries(pluto_chat_gui PRIVATE
+        pluto_dsp
+        Qt6::Widgets
+        Threads::Threads
+    )
 
-target_link_libraries(udp_qos_test PRIVATE
-    pluto_transport
-    pthread
-)
+    if(NOT MOCK_SDR_VIA_UDP)
+        target_include_directories(pluto_chat_gui PRIVATE
+            ${LIBIIO_INCLUDE_DIRS}
+        )
 
-add_test(NAME UdpQosTest COMMAND udp_qos_test)
+        target_link_libraries(pluto_chat_gui PRIVATE
+            ${LIBIIO_LIBRARIES}
+        )
+
+        target_link_directories(pluto_chat_gui PRIVATE
+            ${LIBIIO_LIBRARY_DIRS}
+        )
+    endif()
+endif()

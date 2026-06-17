@@ -6,13 +6,14 @@
 #include <cmath>
 #include <iostream>
 
+// Строка-заполнитель для неполных кадров (используется для фильтрации мусора в канале)
 static const std::string FRAME_FILLER =
     "00ABCDEFGHIJKLMNOPQRSTUVWXYZ01234567890"
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ01234567890"
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ01234567890"
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ01234567890";
 
-// Split string by delimiter
+// Вспомогательная функция разделения строки по разделителю (delimiter)
 static std::vector<std::string> split_string(const std::string& str, const std::string& delim) {
     std::vector<std::string> result;
     size_t start = 0;
@@ -25,16 +26,19 @@ static std::vector<std::string> split_string(const std::string& str, const std::
     return result;
 }
 
+// Восстановление целостного текстового сообщения из сырых зашумленных фрагментов
 std::string message_handler(const std::string& received_message, bool display_outputs) {
+    // Разделение входящего потока по маркеру начала шестнадцатеричных блоков "0X"
     std::vector<std::string> split_array = split_string(received_message, "0X");
 
     std::vector<int> id_array;
     std::vector<std::string> frame_array;
-    // id_and_substrings stored as pairs: [id, text, id, text, ...]
+    // Пары: [ID кадра, Текст кадра, ID кадра, Текст кадра, ...]
     std::vector<std::string> id_and_substrings;
 
     bool equal_flag = false;
 
+    // Первичная фильтрация: удаление пустых кадров и явного заполнителя (FRAME_FILLER)
     for (int idx = 0; idx < static_cast<int>(split_array.size()); ++idx) {
         if ((idx <= static_cast<int>(split_array.size()) - 2) &&
             !split_array[idx].empty()) {
@@ -47,6 +51,7 @@ std::string message_handler(const std::string& received_message, bool display_ou
         }
     }
 
+    // Извлечение HEX-идентификаторов кадров (первые два символа) и тела полезных фрагментов
     for (int idx = 0; idx < static_cast<int>(frame_array.size()); ++idx) {
         if (idx != static_cast<int>(frame_array.size()) - 1) {
             std::string current_substring = frame_array[idx];
@@ -63,6 +68,7 @@ std::string message_handler(const std::string& received_message, bool display_ou
                 continue;
             }
 
+            // Исключение последовательно дублирующихся кадров
             if (!equal_flag) {
                 if (current_id != next_id) {
                     id_array.push_back(current_id);
@@ -123,6 +129,7 @@ std::string message_handler(const std::string& received_message, bool display_ou
         return "";
     }
 
+    // Определение максимального индекса кадра и размерности матрицы для сборки сообщения
     int max_id = *std::max_element(id_array.begin(), id_array.end());
     int id_and_substrings_len = static_cast<int>(id_and_substrings.size());
     int storage_matrix_columns = max_id + 1;
@@ -130,10 +137,11 @@ std::string message_handler(const std::string& received_message, bool display_ou
         std::ceil(static_cast<double>(id_and_substrings_len) / 2.0 /
                   storage_matrix_columns)) + 1;
 
-    // 2D storage matrix (rows x cols) initialized to "0"
+    // Инициализация матрицы временного хранения символом "0"
     std::vector<std::vector<std::string>> message_storage_matrix(
         storage_matrix_rows, std::vector<std::string>(storage_matrix_columns, "0"));
 
+    // Распределение текстовых сегментов по колонкам матрицы, соответствующим ID фрагментов
     int row_counter = 0;
     for (int i = 0; i < id_and_substrings_len - 1; i += 2) {
         int prefix = std::stoi(id_and_substrings[i]);
@@ -154,11 +162,11 @@ std::string message_handler(const std::string& received_message, bool display_ou
         }
     }
 
-    // Flip matrix upside down
+    // Переворот матрицы по вертикали для приоритизации более новых принятых копий фрагментов
     std::vector<std::vector<std::string>> flipped(message_storage_matrix.rbegin(),
                                                    message_storage_matrix.rend());
 
-    // Flatten to row vector (hstack of flipped)
+    // Развертывание двумерной матрицы в одномерный вектор строк
     std::vector<std::string> row_text_vector;
     for (const auto& row : flipped) {
         for (const auto& cell : row) {
@@ -166,7 +174,7 @@ std::string message_handler(const std::string& received_message, bool display_ou
         }
     }
 
-    // Reconstruct final message
+    // Итоговая сборка частей сообщения в единый массив
     std::vector<std::string> final_message(max_id + 1, "");
     int message_part_counter = 0;
 
@@ -178,7 +186,7 @@ std::string message_handler(const std::string& received_message, bool display_ou
             continue;
         }
 
-        // Check if already in final_message
+        // Проверка на дублирование перед вставкой в итоговое сообщение
         bool already_exists = false;
         for (int j = 0; j < message_part_counter; ++j) {
             if (final_message[j] == partition) {
@@ -199,6 +207,7 @@ std::string message_handler(const std::string& received_message, bool display_ou
         for (const auto& s : frame_array) std::cout << "  " << s << std::endl;
     }
 
+    // Объединение отсортированных частей в итоговую строку
     std::string message_output;
     for (const auto& part : final_message) {
         message_output += part;

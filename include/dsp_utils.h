@@ -4,36 +4,35 @@
 #include <complex>
 #include <vector>
 
+// Базовые типы для обработки сигналов
 using Complex = std::complex<double>;
-using CVec = std::vector<Complex>;
-using DVec = std::vector<double>;
+using CVec = std::vector<Complex>; // Вектор комплексных чисел
+using DVec = std::vector<double>;  // Вектор вещественных чисел
 
-// Convolution modes
+// Режимы свертки: FULL (полная длина) или SAME (усеченная до размера входного вектора)
 enum class ConvMode { FULL, SAME };
 
-// Real-valued convolution
+// Операции свертки
 DVec convolve(const DVec& a, const DVec& b, ConvMode mode = ConvMode::FULL);
-
-// Complex-valued convolution
 CVec convolve_complex(const CVec& a, const CVec& b, ConvMode mode = ConvMode::FULL);
 
-// Real cross-correlation (equivalent to numpy.correlate with mode='full')
+// Вычисление взаимной корреляции (аналог numpy.correlate)
 DVec correlate(const DVec& a, const DVec& b, ConvMode mode = ConvMode::FULL);
 
-// FFT and IFFT using FFTW3
+// Быстрое преобразование Фурье и обратное (через библиотеку FFTW3)
 CVec fft(const CVec& x);
 CVec ifft(const CVec& x);
 
-// FFT of real data
+// БПФ для вещественного вектора
 CVec fft_real(const DVec& x);
 
-// fftshift (swap halves)
+// Циклический сдвиг спектра для переноса нулевой частоты в центр (аналог fftshift)
 CVec fftshift(const CVec& x);
 
-// Linspace
+// Генерация массива с линейным распределением значений
 DVec linspace(double start, double stop, int num, bool endpoint = true);
 
-// Arange
+// Генерация диапазона чисел с заданным шагом
 DVec arange(double start, double stop, double step);
 
 #endif

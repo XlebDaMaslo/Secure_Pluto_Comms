@@ -3,14 +3,16 @@
 #include <cmath>
 #include <sstream>
 
+// Детектирование начала пакетов путем корреляции принятых символов с опорной последовательностью Баркера
 std::pair<CVec, CVec> symbol_correlation(const CVec& symbols,
                                           const std::string& modulation_type,
                                           double trigger,
                                           int header_length) {
+    // Генерация опорного кода Баркера заданной длины и типа модуляции
     std::string barker_type = "barker" + std::to_string(header_length);
     CVec header = barker_generator(barker_type, modulation_type);
 
-    // Separate real and imaginary parts
+    // Разделение комплексных входных символов на вещественную и мнимую составляющие для корреляции
     int N = static_cast<int>(symbols.size());
     DVec real_symbols(N), imag_symbols(N);
     for (int i = 0; i < N; ++i) {
@@ -25,12 +27,12 @@ std::pair<CVec, CVec> symbol_correlation(const CVec& symbols,
         header_imag[i] = header[i].imag();
     }
 
-    // Correlate
+    // Вычисление взаимной корреляции для I и Q каналов (режим полной свертки)
     DVec correlation_real = correlate(real_symbols, header_real, ConvMode::FULL);
     DVec correlation_imag = correlate(imag_symbols, header_imag, ConvMode::FULL);
 
-    // Find peaks above trigger
-    const int MAX_CORR = 80;
+    // Поиск пиков корреляции, превышающих порог (trigger)
+    const int MAX_CORR = 80; // Максимальное количество детектируемых пиков
     DVec real_corr_indices(MAX_CORR, 0.0);
     DVec real_corr_values(MAX_CORR, 0.0);
     DVec imag_corr_indices(MAX_CORR, 0.0);
@@ -38,6 +40,7 @@ std::pair<CVec, CVec> symbol_correlation(const CVec& symbols,
 
     int ri = 0, ii = 0;
 
+    // Сбор индексов и значений пиков для вещественной части
     for (int idx = 0; idx < static_cast<int>(correlation_real.size()); ++idx) {
         if (std::abs(correlation_real[idx]) >= trigger && ri < MAX_CORR) {
             real_corr_indices[ri] = static_cast<double>(idx);
@@ -46,6 +49,7 @@ std::pair<CVec, CVec> symbol_correlation(const CVec& symbols,
         }
     }
 
+    // Сбор индексов и значений пиков для мнимой части
     for (int idx = 0; idx < static_cast<int>(correlation_imag.size()); ++idx) {
         if (std::abs(correlation_imag[idx]) >= trigger && ii < MAX_CORR) {
             imag_corr_indices[ii] = static_cast<double>(idx);
@@ -54,7 +58,7 @@ std::pair<CVec, CVec> symbol_correlation(const CVec& symbols,
         }
     }
 
-    // Combine into complex: indices = real_indices + 1j*imag_indices
+    // Упаковка результатов в комплексный вид (Real + j*Imag)
     CVec combined_indices(MAX_CORR);
     CVec combined_values(MAX_CORR);
     for (int i = 0; i < MAX_CORR; ++i) {
@@ -62,7 +66,7 @@ std::pair<CVec, CVec> symbol_correlation(const CVec& symbols,
         combined_values[i] = Complex(real_corr_values[i], imag_corr_values[i]);
     }
 
-    // trim_zeros from back: remove trailing zeros
+    // Очистка массивов от неиспользованных нулевых записей (усечение с конца)
     int trim_end = MAX_CORR;
     while (trim_end > 0 &&
            combined_indices[trim_end - 1].real() == 0.0 &&

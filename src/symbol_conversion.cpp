@@ -1,64 +1,49 @@
 #include "symbol_conversion.h"
-#include <cmath>
-#include <sstream>
 #include <algorithm>
+#include <cstdint>
 
-// Helper: convert integer to base-4 string representation, padded to 4 chars
-static std::string to_base4(int val) {
-    if (val == 0) return "0000";
-    std::string result;
-    while (val > 0) {
-        result += static_cast<char>('0' + (val % 4));
-        val /= 4;
-    }
-    std::reverse(result.begin(), result.end());
-    // Pad to 4 digits
-    while (result.size() < 4) {
-        result = "0" + result;
-    }
-    return result;
-}
-
+// Преобразование текстовой строки в последовательность 4-уровневых PAM-символов (2 бита на символ)
 std::vector<int> letters_to_pam(const std::string& text) {
-    std::string msg;
-    for (char c : text) {
-        int ord_c = static_cast<int>(static_cast<unsigned char>(c));
-        std::string letter = to_base4(ord_c);
-        msg += letter;
-    }
+    std::vector<int> symbols_PAM;
+    symbols_PAM.reserve(text.size() * 4);
 
-    std::vector<int> symbols_PAM(msg.size());
-    for (size_t i = 0; i < msg.size(); ++i) {
-        symbols_PAM[i] = 2 * static_cast<int>(msg[i]) - 99;
+    for (char c : text) {
+        uint8_t byte = static_cast<uint8_t>(c);
+        // Разбиение байта на 4 пары бит
+        for (int shift = 6; shift >= 0; shift -= 2) {
+            int bit_val = (byte >> shift) & 0x03;
+            // Линейный маппинг 2-битного значения в уровни [-3, -1, 1, 3]
+            int pam_val = 2 * bit_val - 3;
+            symbols_PAM.push_back(pam_val);
+        }
     }
     return symbols_PAM;
 }
 
+// Восстановление строки из последовательности 4-уровневых PAM-символов
 std::string pam_to_letters(const std::vector<int>& symbols_PAM) {
-    int N = static_cast<int>(symbols_PAM.size());
-    int off = N % 4;
-    int use_len = (off != 0) ? N - off : N;
+    std::string text;
+    int num_symbols = static_cast<int>(symbols_PAM.size());
+    int num_bytes = num_symbols / 4;
+    text.reserve(num_bytes);
 
-    std::string my_4base;
-    std::string converted_string;
+    for (int i = 0; i < num_bytes; ++i) {
+        uint8_t byte = 0;
+        for (int j = 0; j < 4; ++j) {
+            int pam_val = symbols_PAM[i * 4 + j];
+            // Обратное преобразование PAM-уровня в 2 бита
+            int bit_val = (pam_val + 3) / 2;
+            if (bit_val < 0) bit_val = 0;
+            if (bit_val > 3) bit_val = 3;
 
-    for (int i = 0; i < use_len; ++i) {
-        int symbol = symbols_PAM[i];
-        char ch = static_cast<char>((symbol + 99) / 2);
-        my_4base += ch;
-        if (my_4base.size() == 4) {
-            // Convert base-4 string to character
-            int val = 0;
-            for (char d : my_4base) {
-                val = val * 4 + (d - '0');
-            }
-            converted_string += static_cast<char>(val);
-            my_4base.clear();
+            byte |= (static_cast<uint8_t>(bit_val) << (6 - 2 * j));
         }
+        text.push_back(static_cast<char>(byte));
     }
-    return converted_string;
+    return text;
 }
 
+// Отображение 4-уровневого PAM на диагональные точки созвездия QAM4_2 (I=Q)
 CVec pam_to_qam4_2(const std::vector<int>& symbols_PAM) {
     CVec result(symbols_PAM.size());
     for (size_t i = 0; i < symbols_PAM.size(); ++i) {
@@ -72,6 +57,7 @@ CVec pam_to_qam4_2(const std::vector<int>& symbols_PAM) {
     return result;
 }
 
+// Обратное отображение из созвездия QAM4_2 в PAM-уровни
 std::vector<int> qam4_2_to_pam(const CVec& symbols_QAM4_2) {
     std::vector<int> result(symbols_QAM4_2.size());
     for (size_t i = 0; i < symbols_QAM4_2.size(); ++i) {
@@ -84,6 +70,7 @@ std::vector<int> qam4_2_to_pam(const CVec& symbols_QAM4_2) {
     return result;
 }
 
+// Отображение 4-уровневого PAM на созвездие QAM (преобразование в квадратуры I и Q)
 CVec pam_to_qam(const std::vector<int>& symbols_PAM) {
     CVec result(symbols_PAM.size());
     for (size_t i = 0; i < symbols_PAM.size(); ++i) {
@@ -97,6 +84,7 @@ CVec pam_to_qam(const std::vector<int>& symbols_PAM) {
     return result;
 }
 
+// Обратное отображение из созвездия QAM в PAM-уровни
 std::vector<int> qam_to_pam(const CVec& symbols_QAM) {
     std::vector<int> result(symbols_QAM.size());
     for (size_t i = 0; i < symbols_QAM.size(); ++i) {

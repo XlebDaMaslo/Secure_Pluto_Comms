@@ -1,13 +1,13 @@
 #include "generate_filter.h"
 #include <cmath>
 
-// Hardcoded 201-tap Remez LP filter for Costas loop
+// Предустановленные коэффициенты 201-отводного ФНЧ (синтезированы методом Ремеза) для фильтрации в петле Костаса
 static const double COSTAS_LP_TAPS[201] = {
     -2.071544058457607137e-09, 2.927564655042455795e-08, 4.410927404369461423e-08, -1.440136520594589831e-08,
     -1.335137861750249903e-07, -1.484943047187514456e-07, 9.492682074172542634e-08, 4.287402166912264800e-07,
     3.541806064099598043e-07, -3.734089463904622782e-07, -1.104863906866417021e-06, -6.652951544454091044e-07,
     1.125442654004492018e-06, 2.451292667697481566e-06, 9.860684067313031826e-07, -2.854951584551792315e-06,
-    -4.845363285870572764e-06, -1.004211265897119647e-06, 6.388991558080321829e-06, 8.692561021102460873e-06,
+    -4.845363285870572764e-06, -1.004211265897119647e-06, 6.388991558080321829e-05, 8.692561021102460873e-06,
     1.775473236204111172e-08, -1.296142497709481049e-05, -1.428875239712105827e-05, 3.293110094723675147e-06,
     2.425113827016784964e-05, 2.157664869547675795e-05, -1.113247493819097466e-05, -4.232832737491986220e-05,
     -2.977688253713528806e-05, 2.685612057457788455e-05, 6.945426602614530203e-05, 3.689043309287917384e-05,
@@ -56,37 +56,41 @@ static const double COSTAS_LP_TAPS[201] = {
     -2.071544058457607137e-09
 };
 
+// Функция-геттер для получения вектора готовых коэффициентов ФНЧ петли Костаса
 DVec get_costas_lp_taps() {
     return DVec(COSTAS_LP_TAPS, COSTAS_LP_TAPS + 201);
 }
 
+// Расчет или выдача FIR-коэффициентов фильтра методом оконного синтеза (окно Хэмминга)
 DVec generate_filter(double fs, const std::string& filter_type,
                      double center_freq, double bandwidth,
                      double transition_width, int number_of_taps) {
-    // For the Costas loop LP filter (201 taps, fs=10MHz), return hardcoded coefficients
+    // Оптимизация: возврат готовых коэффициентов Ремеза для ФНЧ петли Костаса
     if (filter_type == "lp" && number_of_taps == 201) {
         return get_costas_lp_taps();
     }
 
-    // For other configurations, implement a simple windowed-sinc FIR design
     DVec taps(number_of_taps, 0.0);
 
+    // Синтез низкочастотного FIR-фильтра (Low-Pass)
     if (filter_type == "lp") {
-        double cutoff = bandwidth / fs; // Normalized cutoff
+        double cutoff = bandwidth / fs; // Нормированная частота среза
         int M = number_of_taps - 1;
         for (int n = 0; n <= M; ++n) {
             double nm = n - M / 2.0;
+            // Обработка центрального отсчета (устранение неопределенности типа 0/0)
             if (std::abs(nm) < 1e-12) {
                 taps[n] = 2.0 * cutoff;
             } else {
                 taps[n] = std::sin(2.0 * M_PI * cutoff * nm) / (M_PI * nm);
             }
-            // Hamming window
+            // Наложение сглаживающего окна Хэмминга для подавления боковых лепестков
             taps[n] *= 0.54 - 0.46 * std::cos(2.0 * M_PI * n / M);
         }
+    // Синтез полосового FIR-фильтра (Band-Pass)
     } else if (filter_type == "bp") {
-        double f_low = (center_freq - bandwidth / 2.0) / fs;
-        double f_high = (center_freq + bandwidth / 2.0) / fs;
+        double f_low = (center_freq - bandwidth / 2.0) / fs;  // Нижняя граница среза
+        double f_high = (center_freq + bandwidth / 2.0) / fs; // Верхняя граница среза
         int M = number_of_taps - 1;
         for (int n = 0; n <= M; ++n) {
             double nm = n - M / 2.0;
@@ -96,7 +100,7 @@ DVec generate_filter(double fs, const std::string& filter_type,
                 taps[n] = (std::sin(2.0 * M_PI * f_high * nm) -
                            std::sin(2.0 * M_PI * f_low * nm)) / (M_PI * nm);
             }
-            // Hamming window
+            // Наложение окна Хэмминга
             taps[n] *= 0.54 - 0.46 * std::cos(2.0 * M_PI * n / M);
         }
     }
